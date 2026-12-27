@@ -1,0 +1,98 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aficio-pern-postgres
+    shm_size: 256m
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-aficio_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${AUTH_DB_NAME:-auth_db}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_pern_data:/var/lib/postgresql/data
+      - ./db/init-dbs.sh:/docker-entrypoint-initdb.d/init-dbs.sh:ro
+    command: >
+      postgres
+      -c 'max_connections=100'
+      -c 'shared_buffers=128MB'
+      -c 'work_mem=16MB'
+      -c 'maintenance_work_mem=64MB'
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aficio_user} -d ${AUTH_DB_NAME:-auth_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: aficio-pern-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - redis_pern_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: aficio-pern-backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8085:8080"
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-aficio_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      AUTH_DB_NAME: ${AUTH_DB_NAME:-auth_db}
+      CATALOG_DB_NAME: ${CATALOG_DB_NAME:-catalog_db}
+      SOCIAL_DB_NAME: ${SOCIAL_DB_NAME:-social_db}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
+      AFICIO_CORS_ALLOWED_ORIGINS: ${AFICIO_CORS_ALLOWED_ORIGINS:-http://localhost:5175,http://localhost:5174,http://localhost:*}
+      AFICIO_FRONTEND_URL: ${AFICIO_FRONTEND_URL:-http://localhost:5175}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM: ${RESEND_FROM:-Aficio <onboarding@resend.dev>}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - ./db/migrations:/app/db/migrations:ro
+    command: ["sh", "-c", "node dist/db/migrate.js && node dist/server.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: aficio-pern-frontend
+    restart: unless-stopped
+    ports:
+      - "5175:5174"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_pern_data:
+  redis_pern_data:
